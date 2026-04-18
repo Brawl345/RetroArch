@@ -68,6 +68,8 @@ static PadState *switch_port_to_pad(unsigned port)
 #ifdef HAVE_LIBNX
 static const char *switch_joypad_device_name(u32 device_type)
 {
+   if (device_type & (HidDeviceTypeBits_HandheldLeft | HidDeviceTypeBits_HandheldRight))
+      return "Switch Controller";
    if (device_type & HidDeviceTypeBits_Lagon)
       return "N64 Controller";
    if (device_type & HidDeviceTypeBits_Lucia)
@@ -90,7 +92,7 @@ static const char *switch_joypad_device_name(u32 device_type)
       return "Joy-Con (L)";
    if (device_type & HidDeviceTypeBits_JoyRight)
       return "Joy-Con (R)";
-   return "Switch Controller";
+   return NULL;
 }
 #endif
 
@@ -106,7 +108,7 @@ static const char *switch_joypad_name(unsigned pad)
             hidGetNpadDeviceType(npad_id));
    }
 #endif
-   return "Switch Controller";
+   return NULL;
 }
 
 static void switch_joypad_autodetect_add(unsigned autoconf_pad)
