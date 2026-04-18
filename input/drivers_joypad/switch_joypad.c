@@ -27,6 +27,7 @@ static uint16_t button_state[DEFAULT_MAX_PADS];
 static int16_t analog_state[DEFAULT_MAX_PADS][2][2];
 #ifdef HAVE_LIBNX
 static PadState pad_states[DEFAULT_MAX_PADS];
+static u32 previous_device_type[DEFAULT_MAX_PADS];
 static HidVibrationDeviceHandle vibration_handles[DEFAULT_MAX_PADS][2];
 static HidVibrationDeviceHandle vibration_handleheld[2];
 static HidVibrationValue vibration_values[DEFAULT_MAX_PADS][2];
@@ -112,6 +113,10 @@ static void *switch_joypad_init(void *data)
          padInitialize(&pad_states[i], i);
 
       padUpdate(&pad_states[i]);
+      previous_device_type[i] = hidGetNpadDeviceType((HidNpadIdType)i);
+      if (i == 0 && padIsHandheld(&pad_states[0]))
+         previous_device_type[0] = HidDeviceTypeBits_HandheldLeft
+                                 | HidDeviceTypeBits_HandheldRight;
       switch_joypad_autodetect_add(i);
       hidInitializeVibrationDevices(
             vibration_handles[i], 2, i,
@@ -244,6 +249,9 @@ static void switch_joypad_destroy(void)
 
    previous_handheld = -1;
 
+   for (i = 0; i < DEFAULT_MAX_PADS; i++)
+      previous_device_type[i] = 0;
+
    for (i = 0; i < MAX_USERS; i++)
       previous_split_joycon_setting[i] = 0;
 
@@ -350,6 +358,23 @@ static void switch_joypad_poll(void)
       previous_split_joycon_setting[i] = settings->uints.input_split_joycon[i];
 
    previous_handheld = handheld;
+
+   for (i = 0; i < DEFAULT_MAX_PADS; i++)
+   {
+      u32 dev_type = hidGetNpadDeviceType((HidNpadIdType)i);
+      if (i == 0 && handheld)
+         dev_type = HidDeviceTypeBits_HandheldLeft
+                  | HidDeviceTypeBits_HandheldRight;
+      if (dev_type != previous_device_type[i])
+      {
+         if (previous_device_type[i] != 0)
+            input_autoconfigure_disconnect(i,
+                  switch_joypad_device_name(previous_device_type[i]));
+         previous_device_type[i] = dev_type;
+         if (dev_type != 0)
+            switch_joypad_autodetect_add(i);
+      }
+   }
 
    for (i = 0; i < DEFAULT_MAX_PADS; i++)
    {
