@@ -771,6 +771,17 @@ const char* const input_builtin_autoconfs[] =
 #endif
 #if defined(__SWITCH__) || defined(SWITCH)
    DECL_AUTOCONF_DEVICE("Switch Controller", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("Pro Controller", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("N64 Controller", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("SNES Controller", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("MD/Gen Control Pad", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("NES Controller (L)", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("NES Controller (R)", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("Famicom Controller (L)", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("Famicom Controller (R)", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("Poke Ball Plus", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("Joy-Con (L)", "switch", SWITCH_DEFAULT_BINDS),
+   DECL_AUTOCONF_DEVICE("Joy-Con (R)", "switch", SWITCH_DEFAULT_BINDS),
 #endif
 #ifdef EMSCRIPTEN
    DECL_AUTOCONF_PID(1, 1, "rwebpad", EMSCRIPTEN_DEFAULT_BINDS),

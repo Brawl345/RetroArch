@@ -36,8 +36,46 @@ static int previous_handheld                         = -1;
 static uint previous_split_joycon_setting[MAX_USERS] = { 0 };
 #endif
 
+#ifdef HAVE_LIBNX
+static const char *switch_joypad_device_name(u32 device_type)
+{
+   if (device_type & HidDeviceTypeBits_Lagon)
+      return "N64 Controller";
+   if (device_type & HidDeviceTypeBits_Lucia)
+      return "SNES Controller";
+   if (device_type & HidDeviceTypeBits_Lager)
+      return "MD/Gen Control Pad";
+   if (device_type & (HidDeviceTypeBits_LarkNesLeft | HidDeviceTypeBits_HandheldLarkNesLeft))
+      return "NES Controller (L)";
+   if (device_type & (HidDeviceTypeBits_LarkNesRight | HidDeviceTypeBits_HandheldLarkNesRight))
+      return "NES Controller (R)";
+   if (device_type & (HidDeviceTypeBits_LarkHvcLeft | HidDeviceTypeBits_HandheldLarkHvcLeft))
+      return "Famicom Controller (L)";
+   if (device_type & (HidDeviceTypeBits_LarkHvcRight | HidDeviceTypeBits_HandheldLarkHvcRight))
+      return "Famicom Controller (R)";
+   if (device_type & HidDeviceTypeBits_Palma)
+      return "Poke Ball Plus";
+   if (device_type & HidDeviceTypeBits_FullKey)
+      return "Pro Controller";
+   if (device_type & HidDeviceTypeBits_JoyLeft)
+      return "Joy-Con (L)";
+   if (device_type & HidDeviceTypeBits_JoyRight)
+      return "Joy-Con (R)";
+   return "Switch Controller";
+}
+#endif
+
 static const char *switch_joypad_name(unsigned pad)
 {
+#ifdef HAVE_LIBNX
+   if (pad < DEFAULT_MAX_PADS)
+   {
+      if (pad == 0 && padIsHandheld(&pad_states[0]))
+         return "Switch Controller";
+      return switch_joypad_device_name(
+            hidGetNpadDeviceType((HidNpadIdType)pad));
+   }
+#endif
    return "Switch Controller";
 }
 
