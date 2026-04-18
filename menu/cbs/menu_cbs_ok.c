@@ -3878,8 +3878,16 @@ static int generic_action_ok_remap_file_operation(const char *path,
    if (action_type < ACTION_OK_REMAP_FILE_REMOVE_CORE)
    {
       const char *_msg;
-      if (  *remap_file_path
-          && input_remapping_save_file(remap_file_path))
+      bool saved = false;
+
+      if (sort_remaps_by_controller
+            && action_type != ACTION_OK_REMAP_FILE_SAVE_AS)
+         saved = input_remapping_save_file_per_controller(
+               directory_input_remapping, core_name, action_type);
+      else if (*remap_file_path)
+         saved = input_remapping_save_file(remap_file_path);
+
+      if (saved)
       {
          switch (action_type)
          {
@@ -4054,8 +4062,18 @@ static int action_ok_remap_file_flush(const char *path,
    /* Check if a remap file is active */
    if (path_remapfile && *path_remapfile)
    {
-      /* Update existing remap file */
-      ret = input_remapping_save_file(path_remapfile);
+      settings_t *settings = config_get_ptr();
+      if (settings->bools.input_remap_sort_by_controller_enable)
+      {
+         rarch_system_info_t *sys_info = &runloop_st->system;
+         const char *core_name = sys_info ? sys_info->info.library_name : NULL;
+         if (core_name && *core_name)
+            ret = input_remapping_save_file_per_controller(
+                  settings->paths.directory_input_remapping,
+                  core_name, 1);
+      }
+      else
+         ret = input_remapping_save_file(path_remapfile);
       /* Get remap file name for display purposes */
       remapfile = path_basename_nocompression(path_remapfile);
    }

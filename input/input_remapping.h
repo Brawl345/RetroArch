@@ -45,6 +45,9 @@ bool input_remapping_load_file(void *data, const char *path);
  * @return true (1) if successful, otherwise false (0).
  **/
 bool input_remapping_save_file(const char *path);
+bool input_remapping_save_file_per_controller(
+      const char *base_dir, const char *core_name,
+      unsigned save_type);
 
 /**
  * Caches any global configuration settings that should not be overwritten by

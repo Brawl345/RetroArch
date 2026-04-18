@@ -5026,6 +5026,9 @@ bool config_unload_override(void)
  *
  * Returns: false if there was an error or no action was performed.
  */
+static bool config_load_remap_per_controller(
+      const char *directory_input_remapping, void *data);
+
 bool config_load_remap(const char *directory_input_remapping,
       void *data)
 {
@@ -5043,7 +5046,6 @@ bool config_load_remap(const char *directory_input_remapping,
    const char *rarch_path_basename        = path_get(RARCH_PATH_BASENAME);
    enum msg_hash_enums msg_remap_loaded   = MSG_GAME_REMAP_FILE_LOADED;
    settings_t *settings                   = config_st;
-   unsigned joypad_port                   = settings->uints.input_joypad_index[0];
    bool notification_show_remap_load      = settings->bools.notification_show_remap_load;
    bool sort_remaps_by_controller         = settings->bools.input_remap_sort_by_controller_enable;
 
@@ -5053,24 +5055,15 @@ bool config_load_remap(const char *directory_input_remapping,
        || (!directory_input_remapping || !*directory_input_remapping))
       return false;
 
+   if (sort_remaps_by_controller)
+      return config_load_remap_per_controller(
+            directory_input_remapping, data);
+
    core_path[0]    = '\0';
    game_path[0]    = '\0';
    content_path[0] = '\0';
 
    strlcpy(remap_path, core_name, sizeof(remap_path));
-
-   if (sort_remaps_by_controller)
-   {
-      const char *input_device_name = input_config_get_device_display_name(joypad_port);
-
-      if (input_device_name && *input_device_name)
-      {
-         /* Ensure directory does not contain special chars */
-         const char *input_device_dir = sanitize_path_part(input_device_name, strlen(input_device_name));
-
-         fill_pathname_join_special(remap_path, core_name, input_device_dir, sizeof(remap_path));
-      }
-   }
 
    if (rarch_path_basename && *rarch_path_basename)
    {
@@ -6946,6 +6939,224 @@ bool config_replace(bool config_replace_save_on_exit, char *path)
 }
 
 /**
+ * input_remapping_load_file_for_player:
+ *
+ * Loads input_player1_* entries from a remap file and
+ * applies them to a specific player slot.
+ * Used by 'Sort Remaps by Controller' to merge per-controller remap files.
+ */
+static bool input_remapping_load_file_for_player(
+      config_file_t *conf, unsigned target_player)
+{
+   unsigned j;
+   settings_t *settings = config_st;
+   char key_strings[RARCH_ANALOG_BIND_LIST_END][8] =
+   {
+      "b",      "y",      "select", "start",
+      "up",     "down",   "left",   "right",
+      "a",      "x",      "l",      "r",
+      "l2",     "r2",     "l3",     "r3",
+      "l_x+",   "l_x-",   "l_y+",   "l_y-",
+      "r_x+",   "r_x-",   "r_y+",   "r_y-"
+   };
+
+   if (!conf)
+      return false;
+
+   for (j = 0; j < RARCH_ANALOG_BIND_LIST_END; j++)
+   {
+      const char *key_string = key_strings[j];
+
+      if (j < RARCH_FIRST_CUSTOM_BIND)
+      {
+         char ident[128];
+         int _remap = -1;
+
+         fill_pathname_join_delim(ident, "input_player1_btn",
+               key_string, '_', sizeof(ident));
+
+         if (config_get_int(conf, ident, &_remap))
+         {
+            if (_remap == -1)
+               _remap = RARCH_UNMAPPED;
+            configuration_set_uint(settings,
+                  settings->uints.input_remap_ids[target_player][j], _remap);
+         }
+
+         fill_pathname_join_delim(ident, "input_player1_key",
+               key_string, '_', sizeof(ident));
+
+         _remap = -1;
+         if (!config_get_int(conf, ident, &_remap))
+            _remap = RETROK_UNKNOWN;
+         configuration_set_uint(settings,
+               settings->uints.input_keymapper_ids[target_player][j], _remap);
+      }
+      else
+      {
+         char ident[256];
+         int _remap = -1;
+
+         fill_pathname_join_delim(ident, "input_player1_stk",
+               key_string, '_', sizeof(ident));
+
+         if (config_get_int(conf, ident, &_remap))
+         {
+            if (_remap == -1)
+               _remap = RARCH_UNMAPPED;
+            configuration_set_uint(settings,
+                  settings->uints.input_remap_ids[target_player][j], _remap);
+         }
+
+         fill_pathname_join_delim(ident, "input_player1_key",
+               key_string, '_', sizeof(ident));
+
+         _remap = -1;
+         if (!config_get_int(conf, ident, &_remap))
+            _remap = RETROK_UNKNOWN;
+         configuration_set_uint(settings,
+               settings->uints.input_keymapper_ids[target_player][j], _remap);
+      }
+   }
+
+   CONFIG_GET_INT_BASE(conf, settings,
+         uints.input_libretro_device[target_player], "input_libretro_device_p1");
+   CONFIG_GET_INT_BASE(conf, settings,
+         uints.input_analog_dpad_mode[target_player], "input_player1_analog_dpad_mode");
+
+   return true;
+}
+
+/**
+ * config_load_remap_per_controller:
+ *
+ * For each connected controller, load its remap file and apply
+ * input_player1_* mappings to the correct player slot.
+ */
+static bool config_load_remap_per_controller(
+      const char *directory_input_remapping, void *data)
+{
+   unsigned i;
+   bool any_loaded                        = false;
+   rarch_system_info_t *sys_info          = (rarch_system_info_t*)data;
+   const char *core_name                  = sys_info ? sys_info->info.library_name : NULL;
+   const char *rarch_path_basename        = path_get(RARCH_PATH_BASENAME);
+   settings_t *settings                   = config_st;
+   bool notification_show_remap_load      = settings->bools.notification_show_remap_load;
+   runloop_state_t *runloop_st            = runloop_state_get_ptr();
+
+   if (   !core_name || !*core_name
+       || !directory_input_remapping || !*directory_input_remapping)
+      return false;
+
+   if (runloop_st->name.remapfile && *runloop_st->name.remapfile)
+      input_remapping_deinit(false);
+
+   input_remapping_set_defaults(false);
+
+   for (i = 0; i < settings->uints.input_max_users; i++)
+   {
+      char remap_path[PATH_MAX_LENGTH];
+      char try_path[PATH_MAX_LENGTH];
+      config_file_t *conf                = NULL;
+      unsigned port                      = settings->uints.input_joypad_index[i];
+      const char *input_device_name      = input_config_get_device_display_name(port);
+      const char *input_device_dir;
+
+      if (!input_device_name || !*input_device_name)
+         input_device_name = input_config_get_device_name(port);
+      if (!input_device_name || !*input_device_name)
+         continue;
+
+      input_device_dir = sanitize_path_part(
+            input_device_name, strlen(input_device_name));
+
+      fill_pathname_join_special(remap_path, core_name,
+            input_device_dir, sizeof(remap_path));
+
+      if (rarch_path_basename && *rarch_path_basename)
+      {
+         fill_pathname_join_special_ext(try_path,
+               directory_input_remapping, remap_path,
+               path_basename_nocompression(rarch_path_basename),
+               FILE_PATH_REMAP_EXTENSION, sizeof(try_path));
+
+         conf = config_file_new_from_path_to_string(try_path);
+      }
+
+      if (!conf)
+      {
+         if (rarch_path_basename && *rarch_path_basename)
+         {
+            char content_dir_name[DIR_MAX_LENGTH];
+            fill_pathname_parent_dir_name(content_dir_name,
+                  rarch_path_basename, sizeof(content_dir_name));
+            fill_pathname_join_special_ext(try_path,
+                  directory_input_remapping, remap_path,
+                  content_dir_name,
+                  FILE_PATH_REMAP_EXTENSION, sizeof(try_path));
+            conf = config_file_new_from_path_to_string(try_path);
+         }
+      }
+
+      if (!conf)
+      {
+         fill_pathname_join_special_ext(try_path,
+               directory_input_remapping, remap_path,
+               core_name,
+               FILE_PATH_REMAP_EXTENSION, sizeof(try_path));
+         conf = config_file_new_from_path_to_string(try_path);
+      }
+
+      if (conf)
+      {
+         RARCH_LOG("[Remap] Per-controller remap for port %u (%s) found at \"%s\".\n",
+               i, input_device_name, try_path);
+         input_remapping_load_file_for_player(conf, i);
+
+         if (i == 0)
+         {
+            CONFIG_GET_BOOL_BASE(conf, settings,
+                  bools.input_turbo_enable, "input_turbo_enable");
+            CONFIG_GET_BOOL_BASE(conf, settings,
+                  bools.input_turbo_allow_dpad, "input_turbo_allow_dpad");
+            CONFIG_GET_INT_BASE(conf, settings,
+                  uints.input_turbo_mode, "input_turbo_mode");
+            CONFIG_GET_INT_BASE(conf, settings,
+                  ints.input_turbo_bind, "input_turbo_bind");
+            CONFIG_GET_INT_BASE(conf, settings,
+                  uints.input_turbo_button, "input_turbo_button");
+            CONFIG_GET_INT_BASE(conf, settings,
+                  uints.input_turbo_period, "input_turbo_period");
+            CONFIG_GET_INT_BASE(conf, settings,
+                  uints.input_turbo_duty_cycle, "input_turbo_duty_cycle");
+
+            if (!runloop_st->name.remapfile)
+               runloop_st->name.remapfile = strdup(try_path);
+         }
+
+         config_file_free(conf);
+         any_loaded = true;
+      }
+   }
+
+   if (any_loaded)
+   {
+      input_remapping_update_port_map();
+      if (notification_show_remap_load)
+      {
+         const char *msg = msg_hash_to_str(MSG_CORE_REMAP_FILE_LOADED);
+         size_t _len = strlen(msg);
+         runloop_msg_queue_push(msg, _len, 2, 100, false, NULL,
+               MESSAGE_QUEUE_ICON_DEFAULT, MESSAGE_QUEUE_CATEGORY_INFO);
+      }
+      retroarch_ctl(RARCH_CTL_SET_REMAPS_CORE_ACTIVE, NULL);
+   }
+
+   return any_loaded;
+}
+
+/**
  * input_remapping_load_file:
  * @data                     : Path to config file.
  *
@@ -7317,6 +7528,202 @@ bool input_remapping_save_file(const char *path)
    }
 
    return ret;
+}
+
+static bool input_remapping_save_file_for_player(
+      const char *path, unsigned source_player)
+{
+   bool ret;
+   unsigned j;
+   char remap_file_dir[DIR_MAX_LENGTH];
+   char key_strings[RARCH_ANALOG_BIND_LIST_END][8] =
+   {
+      "b",      "y",      "select", "start",
+      "up",     "down",   "left",   "right",
+      "a",      "x",      "l",      "r",
+      "l2",     "r2",     "l3",     "r3",
+      "l_x+",   "l_x-",   "l_y+",   "l_y-",
+      "r_x+",   "r_x-",   "r_y+",   "r_y-"
+   };
+   config_file_t         *conf = NULL;
+   runloop_state_t *runloop_st = runloop_state_get_ptr();
+   settings_t        *settings = config_st;
+
+   if (!path || !*path)
+      return false;
+
+   fill_pathname_parent_dir(remap_file_dir, path,
+         sizeof(remap_file_dir));
+
+   if (   *remap_file_dir
+       && !path_is_directory(remap_file_dir)
+       && !path_mkdir(remap_file_dir))
+      return false;
+
+   if (!(conf = config_file_new_alloc()))
+      return false;
+
+   for (j = 0; j < RARCH_FIRST_CUSTOM_BIND; j++)
+   {
+      char _ident[128];
+      const char *key_string = key_strings[j];
+      unsigned remap_id      = settings->uints.input_remap_ids[source_player][j];
+      unsigned keymap_id     = settings->uints.input_keymapper_ids[source_player][j];
+
+      fill_pathname_join_delim(_ident, "input_player1_btn",
+            key_string, '_', sizeof(_ident));
+
+      if (remap_id == j)
+         config_unset(conf, _ident);
+      else if (remap_id == RARCH_UNMAPPED)
+      {
+         if (!runloop_st->system.input_desc_btn[source_player][j]
+          || !*runloop_st->system.input_desc_btn[source_player][j])
+            config_unset(conf, _ident);
+         else
+            config_set_int(conf, _ident, -1);
+      }
+      else
+         config_set_int(conf, _ident, remap_id);
+
+      fill_pathname_join_delim(_ident, "input_player1_key",
+            key_string, '_', sizeof(_ident));
+
+      if (keymap_id == RETROK_UNKNOWN)
+         config_unset(conf, _ident);
+      else
+         config_set_int(conf, _ident, keymap_id);
+   }
+
+   for (j = RARCH_FIRST_CUSTOM_BIND; j < RARCH_ANALOG_BIND_LIST_END; j++)
+   {
+      char _ident[128];
+      const char *key_string = key_strings[j];
+      unsigned remap_id      = settings->uints.input_remap_ids[source_player][j];
+      unsigned keymap_id     = settings->uints.input_keymapper_ids[source_player][j];
+
+      fill_pathname_join_delim(_ident, "input_player1_stk",
+            key_string, '_', sizeof(_ident));
+
+      if (remap_id == j)
+         config_unset(conf, _ident);
+      else if (remap_id == RARCH_UNMAPPED)
+      {
+         if (!runloop_st->system.input_desc_btn[source_player][j]
+          || !*runloop_st->system.input_desc_btn[source_player][j])
+            config_unset(conf, _ident);
+         else
+            config_set_int(conf, _ident, -1);
+      }
+      else
+         config_set_int(conf, _ident, remap_id);
+
+      fill_pathname_join_delim(_ident, "input_player1_key",
+            key_string, '_', sizeof(_ident));
+
+      if (keymap_id == RETROK_UNKNOWN)
+         config_unset(conf, _ident);
+      else
+         config_set_int(conf, _ident, keymap_id);
+   }
+
+   config_set_int(conf, "input_libretro_device_p1",
+         input_config_get_device(source_player));
+   config_set_int(conf, "input_player1_analog_dpad_mode",
+         settings->uints.input_analog_dpad_mode[source_player]);
+
+   config_set_string(conf, "input_turbo_enable",
+         settings->bools.input_turbo_enable ? "true" : "false");
+   config_set_string(conf, "input_turbo_allow_dpad",
+         settings->bools.input_turbo_allow_dpad ? "true" : "false");
+   config_set_int(conf, "input_turbo_mode", settings->uints.input_turbo_mode);
+   config_set_int(conf, "input_turbo_bind", settings->ints.input_turbo_bind);
+   config_set_int(conf, "input_turbo_button", settings->uints.input_turbo_button);
+   config_set_int(conf, "input_turbo_period", settings->uints.input_turbo_period);
+   config_set_int(conf, "input_turbo_duty_cycle", settings->uints.input_turbo_duty_cycle);
+
+   ret = config_file_write(conf, path, true);
+   config_file_free(conf);
+
+   return ret;
+}
+
+bool input_remapping_save_file_per_controller(
+      const char *base_dir, const char *core_name,
+      unsigned save_type)
+{
+   unsigned i;
+   bool any_saved                    = false;
+   settings_t *settings              = config_st;
+   const char *rarch_path_basename   = path_get(RARCH_PATH_BASENAME);
+
+   if (!base_dir || !*base_dir || !core_name || !*core_name)
+      return false;
+
+   for (i = 0; i < settings->uints.input_max_users; i++)
+   {
+      char remap_path[PATH_MAX_LENGTH];
+      char remap_file_path[PATH_MAX_LENGTH];
+      unsigned port                  = settings->uints.input_joypad_index[i];
+      const char *input_device_name  = input_config_get_device_display_name(port);
+      const char *input_device_dir;
+
+      if (!input_device_name || !*input_device_name)
+         input_device_name = input_config_get_device_name(port);
+      if (!input_device_name || !*input_device_name)
+         continue;
+
+      input_device_dir = sanitize_path_part(
+            input_device_name, strlen(input_device_name));
+
+      fill_pathname_join_special(remap_path, core_name,
+            input_device_dir, sizeof(remap_path));
+
+      switch (save_type)
+      {
+         case 1: /* SAVE_CORE */
+            fill_pathname_join_special_ext(remap_file_path,
+                  base_dir, remap_path, core_name,
+                  FILE_PATH_REMAP_EXTENSION,
+                  sizeof(remap_file_path));
+            break;
+         case 3: /* SAVE_GAME */
+            if (rarch_path_basename && *rarch_path_basename)
+               fill_pathname_join_special_ext(remap_file_path,
+                     base_dir, remap_path,
+                     path_basename_nocompression(rarch_path_basename),
+                     FILE_PATH_REMAP_EXTENSION,
+                     sizeof(remap_file_path));
+            else
+               continue;
+            break;
+         case 2: /* SAVE_CONTENT_DIR */
+            if (rarch_path_basename && *rarch_path_basename)
+            {
+               char content_dir_name[DIR_MAX_LENGTH];
+               fill_pathname_parent_dir_name(content_dir_name,
+                     rarch_path_basename, sizeof(content_dir_name));
+               fill_pathname_join_special_ext(remap_file_path,
+                     base_dir, remap_path, content_dir_name,
+                     FILE_PATH_REMAP_EXTENSION,
+                     sizeof(remap_file_path));
+            }
+            else
+               continue;
+            break;
+         default:
+            continue;
+      }
+
+      if (input_remapping_save_file_for_player(remap_file_path, i))
+      {
+         RARCH_LOG("[Remap] Per-controller remap for port %u (%s) saved to \"%s\".\n",
+               i, input_device_name, remap_file_path);
+         any_saved = true;
+      }
+   }
+
+   return any_saved;
 }
 #endif
 

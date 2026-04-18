@@ -7781,7 +7781,20 @@ void input_remapping_deinit(bool save_remap)
    if (runloop_st->name.remapfile)
    {
       if (save_remap)
-         input_remapping_save_file(runloop_st->name.remapfile);
+      {
+         settings_t *settings = config_get_ptr();
+         if (settings->bools.input_remap_sort_by_controller_enable)
+         {
+            rarch_system_info_t *sys_info = &runloop_st->system;
+            const char *core_name = sys_info ? sys_info->info.library_name : NULL;
+            if (core_name && *core_name)
+               input_remapping_save_file_per_controller(
+                     settings->paths.directory_input_remapping,
+                     core_name, 1);
+         }
+         else
+            input_remapping_save_file(runloop_st->name.remapfile);
+      }
 
       free(runloop_st->name.remapfile);
    }
