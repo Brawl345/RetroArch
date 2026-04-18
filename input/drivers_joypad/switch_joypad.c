@@ -27,6 +27,8 @@ static uint16_t button_state[DEFAULT_MAX_PADS];
 static int16_t analog_state[DEFAULT_MAX_PADS][2][2];
 #ifdef HAVE_LIBNX
 static PadState pad_states[DEFAULT_MAX_PADS];
+static PadState pad_handheld;
+static bool handheld_active                          = false;
 static u32 previous_device_type[DEFAULT_MAX_PADS];
 static HidVibrationDeviceHandle vibration_handles[DEFAULT_MAX_PADS][2];
 static HidVibrationDeviceHandle vibration_handleheld[2];
@@ -35,6 +37,32 @@ static HidVibrationValue vibration_stop;
 static int previous_handheld                         = -1;
 /* 1 = handheld, 0 = docked, -1 = first use */
 static uint previous_split_joycon_setting[MAX_USERS] = { 0 };
+
+static HidNpadIdType switch_port_to_npad_id(unsigned port)
+{
+   if (handheld_active)
+   {
+      if (port == 0)
+         return HidNpadIdType_Handheld;
+      return (HidNpadIdType)(port - 1);
+   }
+   return (HidNpadIdType)port;
+}
+
+static PadState *switch_port_to_pad(unsigned port)
+{
+   if (handheld_active)
+   {
+      if (port == 0)
+         return &pad_handheld;
+      if (port - 1 < DEFAULT_MAX_PADS)
+         return &pad_states[port - 1];
+      return NULL;
+   }
+   if (port < DEFAULT_MAX_PADS)
+      return &pad_states[port];
+   return NULL;
+}
 #endif
 
 #ifdef HAVE_LIBNX
@@ -71,10 +99,11 @@ static const char *switch_joypad_name(unsigned pad)
 #ifdef HAVE_LIBNX
    if (pad < DEFAULT_MAX_PADS)
    {
-      if (pad == 0 && padIsHandheld(&pad_states[0]))
+      HidNpadIdType npad_id = switch_port_to_npad_id(pad);
+      if (npad_id == HidNpadIdType_Handheld)
          return "Switch Controller";
       return switch_joypad_device_name(
-            hidGetNpadDeviceType((HidNpadIdType)pad));
+            hidGetNpadDeviceType(npad_id));
    }
 #endif
    return "Switch Controller";
@@ -105,18 +134,24 @@ static void *switch_joypad_init(void *data)
    vibration_stop.amp_high  = 0.0f;
    vibration_stop.freq_high = 320.0f;
 
+   padInitialize(&pad_handheld, HidNpadIdType_Handheld);
+
    for (i = 0; i < DEFAULT_MAX_PADS; i++)
    {
-      if (i == 0)
-         padInitializeDefault(&pad_states[0]);
-      else
-         padInitialize(&pad_states[i], i);
+      padInitialize(&pad_states[i], i);
 
       padUpdate(&pad_states[i]);
-      previous_device_type[i] = hidGetNpadDeviceType((HidNpadIdType)i);
-      if (i == 0 && padIsHandheld(&pad_states[0]))
-         previous_device_type[0] = HidDeviceTypeBits_HandheldLeft
-                                 | HidDeviceTypeBits_HandheldRight;
+   }
+
+   padUpdate(&pad_handheld);
+   handheld_active = padIsConnected(&pad_handheld);
+
+   for (i = 0; i < DEFAULT_MAX_PADS; i++)
+   {
+      HidNpadIdType npad_id  = switch_port_to_npad_id(i);
+      previous_device_type[i] = (npad_id == HidNpadIdType_Handheld)
+         ? (HidDeviceTypeBits_HandheldLeft | HidDeviceTypeBits_HandheldRight)
+         : hidGetNpadDeviceType(npad_id);
       switch_joypad_autodetect_add(i);
       hidInitializeVibrationDevices(
             vibration_handles[i], 2, i,
@@ -278,8 +313,10 @@ static void switch_joypad_poll(void)
 
    for(i = 0; i < DEFAULT_MAX_PADS; i++)
       padUpdate(&pad_states[i]);
+   padUpdate(&pad_handheld);
 
-   handheld = padIsHandheld(&pad_states[0]);
+   handheld = padIsConnected(&pad_handheld);
+   handheld_active = handheld;
 
    if (previous_handheld == -1)
    {
@@ -361,10 +398,12 @@ static void switch_joypad_poll(void)
 
    for (i = 0; i < DEFAULT_MAX_PADS; i++)
    {
-      u32 dev_type = hidGetNpadDeviceType((HidNpadIdType)i);
-      if (i == 0 && handheld)
-         dev_type = HidDeviceTypeBits_HandheldLeft
-                  | HidDeviceTypeBits_HandheldRight;
+      HidNpadIdType npad_id = switch_port_to_npad_id(i);
+      u32 dev_type = (npad_id == HidNpadIdType_Handheld)
+         ? (HidDeviceTypeBits_HandheldLeft | HidDeviceTypeBits_HandheldRight)
+         : hidGetNpadDeviceType(npad_id);
+      if (!padIsConnected(switch_port_to_pad(i)))
+         dev_type = 0;
       if (dev_type != previous_device_type[i])
       {
          if (previous_device_type[i] != 0)
@@ -378,14 +417,16 @@ static void switch_joypad_poll(void)
 
    for (i = 0; i < DEFAULT_MAX_PADS; i++)
    {
-      HidAnalogStickState stick_left_state  = padGetStickPos(&pad_states[i], 0);
-      HidAnalogStickState stick_right_state = padGetStickPos(&pad_states[i], 1);
+      PadState *pad                         = switch_port_to_pad(i);
+      HidNpadIdType npad_id                 = switch_port_to_npad_id(i);
+      HidAnalogStickState stick_left_state  = padGetStickPos(pad, 0);
+      HidAnalogStickState stick_right_state = padGetStickPos(pad, 1);
       unsigned input_split_joycon = settings->uints.input_split_joycon[i];
-      int pad_button              = padGetButtons(&pad_states[i]);
+      int pad_button              = padGetButtons(pad);
       if (input_split_joycon && !handheld)
       {
          button_state[i] = 0;
-         if (hidGetNpadDeviceType((HidNpadIdType)i) & HidDeviceTypeBits_JoyLeft)
+         if (hidGetNpadDeviceType(npad_id) & HidDeviceTypeBits_JoyLeft)
          {
             if (pad_button & HidNpadButton_Left)
                button_state[i] |= (uint16_t)HidNpadButton_B;
@@ -407,7 +448,7 @@ static void switch_joypad_poll(void)
             analog_state[i][RETRO_DEVICE_INDEX_ANALOG_LEFT][RETRO_DEVICE_ID_ANALOG_X] = -stick_left_state.y;
             analog_state[i][RETRO_DEVICE_INDEX_ANALOG_LEFT][RETRO_DEVICE_ID_ANALOG_Y] = -stick_left_state.x;
          }
-         else if (hidGetNpadDeviceType((HidNpadIdType)i) & HidDeviceTypeBits_JoyRight)
+         else if (hidGetNpadDeviceType(npad_id) & HidDeviceTypeBits_JoyRight)
          {
             if (pad_button & HidNpadButton_A)
                button_state[i] |= (uint16_t)HidNpadButton_B;
@@ -510,8 +551,13 @@ bool switch_joypad_set_rumble(unsigned pad,
       vibration_values[pad][1].amp_high = amp;
    }
 
-   handle = (pad == 0 && !padIsNpadActive(&pad_states[0], HidNpadIdType_No1))
-      ? vibration_handleheld : vibration_handles[pad];
+   {
+      HidNpadIdType npad_id = switch_port_to_npad_id(pad);
+      if (npad_id == HidNpadIdType_Handheld)
+         handle = vibration_handleheld;
+      else
+         handle = vibration_handles[(int)npad_id];
+   }
    return R_SUCCEEDED(hidSendVibrationValues(handle, vibration_values[pad], 2));
 }
 #endif
